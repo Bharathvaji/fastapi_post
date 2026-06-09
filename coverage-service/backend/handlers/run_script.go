@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"bufio"
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -16,7 +18,6 @@ import (
 	"time"
 
 	"coverage-service/backend/config"
-	"coverage-service/backend/database"
 	"coverage-service/backend/models"
 
 	"github.com/gin-gonic/gin"
@@ -124,15 +125,35 @@ func RunTestsSSE(c *gin.Context) {
 	send(fmt.Sprintf("  Time:         %.2fs", elapsed))
 	send("======================================")
 
-	// ── Save to DB ────────────────────────────────────────────────────────────
-	if err := database.DB.Create(result).Error; err != nil {
-		send("ERROR saving to database: " + err.Error())
+	// ── Persist via FastAPI persistence service ───────────────────────────────
+	if err := postCoverageResult(result); err != nil {
+		send("ERROR posting coverage to persistence service: " + err.Error())
 		fmt.Fprintf(c.Writer, "event: error\ndata: %s\n\n", err.Error())
 	} else {
-		send("✓ Results saved to dashboard")
-		fmt.Fprintf(c.Writer, "event: done\ndata: saved\n\n")
+		send("✓ Results posted to persistence service")
+		fmt.Fprintf(c.Writer, "event: done\ndata: posted\n\n")
 	}
 	c.Writer.Flush()
+}
+
+func postCoverageResult(result *models.Coverage) error {
+	body, err := json.Marshal(result)
+	if err != nil {
+		return err
+	}
+
+	resp, err := http.Post("http://persistence:8000/api/coverage", "application/json", bytes.NewBuffer(body))
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusCreated {
+		respBody, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("persistence service returned %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+	}
+
+	return nil
 }
 
 // runCommand runs a command in dir, streams each line via send(),

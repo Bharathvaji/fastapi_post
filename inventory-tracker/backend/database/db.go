@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 
 	"github.com/joho/godotenv"
 	"gorm.io/driver/postgres"
@@ -31,6 +32,31 @@ func ConnectDB() {
 		host, user, password, dbname, port)
 
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	if err != nil {
+		missingDBErr := fmt.Sprintf("database \"%s\" does not exist", dbname)
+		if strings.Contains(err.Error(), missingDBErr) {
+			adminDSN := fmt.Sprintf("host=%s user=%s password=%s dbname=postgres port=%s sslmode=disable",
+				host, user, password, port)
+			adminDB, adminErr := gorm.Open(postgres.Open(adminDSN), &gorm.Config{})
+			if adminErr != nil {
+				log.Fatal("Failed to connect to admin database:", adminErr)
+			}
+
+			sqlDB, sqlErr := adminDB.DB()
+			if sqlErr != nil {
+				log.Fatal("Failed to get admin database handle:", sqlErr)
+			}
+			defer sqlDB.Close()
+
+			createSQL := fmt.Sprintf("CREATE DATABASE %s", dbname)
+			if _, execErr := sqlDB.Exec(createSQL); execErr != nil {
+				log.Fatal("Failed to create database:", execErr)
+			}
+
+			db, err = gorm.Open(postgres.Open(dsn), &gorm.Config{})
+		}
+	}
+
 	if err != nil {
 		log.Fatal("Failed to connect to database:", err)
 	}
